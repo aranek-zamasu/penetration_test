@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_scans.html" import scan_table, badges with context %}
+{% block title %}ホーム{% endblock %}
+{% block body %}
+<h1>診断するドメイン</h1>
+<form method="post" action="/targets" class="inline">
+<label for="domain">ドメイン名</label>
+<input id="domain" name="domain" value="{{ domain }}" placeholder="example.com" required autocomplete="off" spellcheck="false">
+<button>追加</button>
+</form>
+{% if targets %}
+<ul class="targets">
+{% for t in targets %}
+<li><a class="domain" href="/targets/{{ t.id }}">{{ t.domain }}</a>
+<span class="tag {{ 's-done' if t.verified_at else 's-pending' }}">{{ '所有確認済み' if t.verified_at else '所有確認が必要' }}</span>
+{% if t.latest %}<p>{{ badges(t.latest.counts) }} <a class="muted" href="/scans/{{ t.latest.id }}">最新の結果({{ t.latest.started_at|localtime }})</a></p>
+{% else %}<p class="muted">まだ診断結果がありません</p>{% endif %}</li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted">自分が管理しているドメインを追加してください。</p>{% endif %}
+<h2>最近の診断</h2>
+{{ scan_table(scans, true) }}
+{% endblock %}

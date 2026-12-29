@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_scans.html" import scan_table, trend_chart with context %}
+{% block title %}{{ target.domain }}{% endblock %}
+{% block body %}
+<h1>{{ target.domain }}</h1>
+<section class="panel">
+<h2>所有確認</h2>
+{% if target.verified_at %}<p>{{ target.verified_at|localtime }} に確認しました。診断のたびに再確認するため、次のレコードは残しておいてください。</p>
+{% else %}<p>DNS に次の TXT レコードを追加してから、確認を実行してください。SPF など既存の TXT レコードは消さず、新しい行として追加します。</p>{% endif %}
+<dl class="record"><dt>ホスト名</dt><dd><code>{{ target.domain }}</code>(管理画面によっては空欄か <code>@</code>)</dd>
+<dt>種別</dt><dd><code>TXT</code></dd><dt>値</dt><dd><code>{{ record }}</code></dd></dl>
+<form method="post" action="/targets/{{ target.id }}/verify" class="inline">
+<label for="nameserver">問い合わせ先</label>
+<select id="nameserver" name="nameserver">
+<option value="">すべての管理ネームサーバー(1台で確認できれば成功)</option>
+{% for ns in servers %}<option {{ 'selected' if ns == target.nameserver }}>{{ ns }}</option>{% endfor %}
+{% if target.nameserver and target.nameserver not in servers %}<option selected>{{ target.nameserver }}</option>{% endif %}
+</select>
+<button class="{{ 'secondary' if target.verified_at }}">所有を確認する</button></form>
+<p class="muted">選んだ問い合わせ先は、診断の開始時と実行中の再確認にも使います。</p>
+{% if answers %}
+<h3>ネームサーバーの応答</h3>
+<div class="scroll"><table><thead><tr><th>サーバー</th><th>結果</th><th>返ってきた TXT レコード</th></tr></thead><tbody>
+{% for a in answers %}<tr><td>{{ a.ns }}<br><span class="muted">{{ a.ip }}</span></td>
+<td class="{{ 'r-ok' if a.match else 'r-error' }}">{{ '一致' if a.match else ('確認できず' if a.error else '一致なし') }}</td>
+<td>{% if a.error %}{{ a.error }}{% else %}{% for r in a.records %}<code>{{ r }}</code><br>{% else %}なし{% endfor %}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+<section class="panel" id="mail">
+<h2>DKIM と DMARC の確認</h2>
+<form method="post" action="/targets/{{ target.id }}/mail#mail" class="inline">
+<label for="selectors">DKIM のセレクター</label>
+<input id="selectors" name="selectors" value="{{ selectors }}" placeholder="mail" autocomplete="off" spellcheck="false">
+<button class="secondary">保存して確認</button></form>
+<p class="muted">複数ある場合は、空白かカンマで区切ります。セレクターは、自分が送ったメールのヘッダーにある <code>DKIM-Signature</code> の <code>s=</code> の値です。保存した値は次回からの診断にも使い、空欄ならよく使われる名前を調べます。DMARC にセレクターはなく、<code>_dmarc.{{ target.domain }}</code> を確認します。</p>
+{% if mail %}
+<div class="scroll"><table><thead><tr><th>種類</th><th>結果</th><th>レコード</th></tr></thead><tbody>
+{% for m in mail %}<tr><td>{{ m.kind }}</td><td class="{{ 'r-ok' if m.good else 'r-error' }}">{{ '✓' if m.good else '!' }} {{ m.result }}</td>
+<td><span class="muted">{{ m.name }}</span><br>{% for r in m.records %}<code>{{ r }}</code><br>{% else %}なし{% endfor %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+{% if target.verified_at %}
+<section class="panel">
+<h2>診断の実行</h2>
+{% if running %}<p>診断を実行中です。終わると次の診断を開始できます。</p>
+{% elif not ips %}<p>診断できるグローバル IPv4 アドレスが見つかりません。A レコードを確認してください。</p>
+{% else %}
+<form method="post" action="/targets/{{ target.id }}/scans">
+<fieldset><legend>診断する IP アドレス</legend>
+{% for ip in ips %}<label><input type="radio" name="ip" value="{{ ip }}" {{ 'checked' if loop.first }}> <code>{{ ip }}</code></label>{% endfor %}
+</fieldset>
+<fieldset><legend>項目</legend>
+{% for key, m in MODULES.items() %}<label><input type="checkbox" name="modules" value="{{ key }}" checked> <b>{{ m[0] }}</b> <span class="muted">{{ m[1] }}</span></label>{% endfor %}
+</fieldset>
+<p class="muted">CVE 照合は、TCP ポートか HTTP の診断で分かったバージョンを使います。この2つのどちらかと一緒に選んでください。</p>
+<label class="confirm"><input type="checkbox" name="confirm" value="yes" required> この IP アドレスのサーバーは自分の管理下にあり、診断が利用規約で認められています(共用サーバーではありません)</label>
+<button>診断を開始</button>
+</form>
+{% endif %}
+</section>
+{% endif %}
+<h2>履歴</h2>
+{% if trend %}{{ trend_chart(trend) }}{% endif %}
+{{ scan_table(scans, false) }}
+{% if scans %}
+<details class="danger"><summary>診断結果をすべて削除</summary>
+<p>{{ target.domain }} の診断結果と生ログをすべて削除します。元に戻せません。ドメインの登録と所有確認は残ります。{% if running %}実行中の診断は削除しません。{% endif %}</p>
+<form method="post" action="/targets/{{ target.id }}/clear"><button>すべて削除する</button></form></details>
+{% endif %}
+{% endblock %}

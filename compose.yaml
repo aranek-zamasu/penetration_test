@@ -1,0 +1,32 @@
+services:
+  app:
+    build:
+      context: .
+      target: runtime
+    # 127.0.0.1 に限定し、他の PC からは接続できないようにする
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    environment:
+      TZ: Asia/Tokyo
+      NVD_API_KEY: ${NVD_API_KEY:-}
+    volumes:
+      - data:/data
+    init: true
+    cap_drop: [ALL]
+    # nmap の UDP スキャンに必要
+    cap_add: [NET_RAW, NET_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # docker compose run --rm --build test
+  test:
+    build:
+      context: .
+      target: test
+    profiles: [test]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+
+volumes:
+  data:

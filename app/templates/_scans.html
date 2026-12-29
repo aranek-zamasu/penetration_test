@@ -1,0 +1,33 @@
+{% macro scan_table(scans, show_domain) %}
+{% if scans %}
+<div class="scroll"><table>
+<thead><tr><th>開始日時</th>{% if show_domain %}<th>ドメイン</th>{% endif %}<th>状態</th>
+{% for name in SEVERITIES.values() %}<th class="num">{{ name }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for s in scans %}
+<tr><td><a href="/scans/{{ s.id }}">{{ s.started_at|localtime }}</a></td>
+{% if show_domain %}<td>{{ s.domain }}</td>{% endif %}
+<td><span class="tag s-{{ s.status }}">{{ STATUS[s.status] }}{% if s.status == 'running' and progress(s.id) %} {{ progress(s.id).total }}%{% endif %}</span></td>
+{% for key in SEVERITIES %}<td class="num">{{ s.counts.get(key, 0) }}</td>{% endfor %}</tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<p class="muted">まだ診断していません。</p>{% endif %}
+{% endmacro %}
+{% macro badges(counts) %}{% for key, name in SEVERITIES.items() if key != 'info' %}<span class="badge sev-{{ key }}"><i></i>{{ name }} <b>{{ counts.get(key, 0) }}</b></span> {% endfor %}{% endmacro %}
+{% macro trend_chart(t) %}
+<figure class="trend">
+<figcaption>指摘件数の推移 <span class="legend">{% for key, name in SEVERITIES.items() if key != 'info' %}<span class="badge sev-{{ key }}"><i></i>{{ name }}</span> {% endfor %}</span></figcaption>
+<div class="scroll"><svg width="{{ t.width }}" height="{{ t.height + 64 }}" role="group" aria-label="診断ごとの指摘件数">
+<line class="axis" x1="0" x2="{{ t.width }}" y1="{{ t.height + 20 }}" y2="{{ t.height + 20 }}"/>
+{% for b in t.bars %}
+<a href="/scans/{{ b.id }}" class="bar" aria-label="{{ b.tip|join('、') }}" data-tip="{{ b.tip|join('\n') }}">
+<rect class="hit" x="{{ b.x }}" y="0" width="68" height="{{ t.height + 60 }}"/>
+{% for p in b.parts %}<rect class="fill-{{ p.severity }}" x="{{ b.x + 22 }}" y="{{ p.y + 20 }}" width="24" height="{{ p.h }}" rx="{{ 3 if loop.last else 0 }}"/>{% endfor %}
+<text class="value" x="{{ b.x + 34 }}" y="{{ b.y + 14 }}">{{ b.total }}</text>
+<text x="{{ b.x + 34 }}" y="{{ t.height + 37 }}">{{ b.date }}{{ '*' if b.partial }}</text>
+<text x="{{ b.x + 34 }}" y="{{ t.height + 53 }}">{{ b.time }}</text>
+</a>{% endfor %}
+</svg></div>
+<p class="muted">直近の最大12回です。選んだ項目が違う診断どうしでは、件数を単純に比べられません。{% if t.bars|selectattr('partial')|list %}* は一部未完了の診断です。{% endif %}</p>
+</figure>
+{% endmacro %}

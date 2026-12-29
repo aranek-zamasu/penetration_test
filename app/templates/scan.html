@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ scan.domain }} の診断結果{% endblock %}
+{% macro show_guide(g) %}
+<div class="guide">
+{% if g.caution %}<p class="caution"><b>注意</b> {{ g.caution|code }}</p>{% endif %}
+<ol>{% for s in g.steps %}<li><b>{{ s.title }}</b> <span class="where">{{ s.where }}</span>
+{% if s.code %}<div class="snippet"><pre>{{ s.code }}</pre></div>{% endif %}
+{% if s.note %}<p>{{ s.note|code }}</p>{% endif %}</li>{% endfor %}</ol>
+{% if g.verify %}<p><b>確認方法</b></p><div class="snippet"><pre>{{ g.verify }}</pre></div><p>期待する結果: {{ g.expect|code }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% macro finding(f, change) %}
+<details class="finding sev-{{ f.severity }}" data-severity="{{ f.severity }}"{% if f.severity == 'high' and change != '解消' %} open{% endif %}>
+<summary><i class="dot"></i><span class="sev">{{ SEVERITIES[f.severity] }}</span> <span class="ftitle">{{ f.title }}</span>{% if change %} <span class="tag c-{{ {'新規': 'new', '解消': 'resolved'}.get(change, 'same') }}">{{ change }}</span>{% endif %} <span class="muted">{{ MODULES[f.module][0] if f.module in MODULES else f.module }}</span></summary>
+<dl>
+{% if f.package %}<dt>該当パッケージ</dt><dd><code>{{ f.package }} {{ f.version }}</code></dd>{% endif %}
+{% if f.detail %}<dt>内容</dt><dd>{{ f.detail|code }}</dd>{% endif %}
+{% if f.remediation %}<dt>対策</dt><dd>{{ f.remediation|code }}</dd>{% endif %}
+{% if f.cves %}<dt>関連する CVE</dt><dd><ul class="cves">{% for c in f.cves %}<li><a href="https://nvd.nist.gov/vuln/detail/{{ c.id }}" target="_blank" rel="noopener noreferrer">{{ c.id }}</a>{% if c.score %} CVSS {{ c.score }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
+</dl>
+{% if f.guide %}<h3>対応手順</h3>{{ show_guide(f.guide) }}{% endif %}
+</details>
+{% endmacro %}
+{% block body %}
+{% set now = progress(scan.id) if scan.status == 'running' else none %}
+<p><a href="/targets/{{ scan.target_id }}">{{ scan.domain }}</a></p>
+<h1>{{ scan.started_at|localtime }} の診断 <span class="tag s-{{ scan.status }}">{{ STATUS[scan.status] }}</span></h1>
+<p class="muted">対象 IP: {{ scan.ip }}{% if elapsed %} / 所要時間: {{ elapsed }}{% endif %}</p>
+{% if scan.error %}<p class="notice error">{{ scan.error }}</p>{% endif %}
+{% if scan.status == 'partial' %}<p class="notice error">最後まで確認できなかった項目があります。指摘がなくても、問題がないとは限りません。</p>{% endif %}
+{% if scan.status == 'running' %}
+<div id="live" data-scan="{{ scan.id }}" data-state="{{ state }}" class="notice">
+<p><label for="total">全体の進捗(目安)</label> <b id="total-text">{{ now.total if now else 0 }}%</b></p>
+<progress id="total" max="100" value="{{ now.total if now else 0 }}"></progress>
+<p>実行中です。項目が終わるたびに自動で更新します。全項目では1時間以上かかることがあります。</p>
+<form method="post" action="/scans/{{ scan.id }}/cancel"><button class="secondary">中止</button></form></div>
+{% endif %}
+<ul class="tiles">
+{% for key, name in SEVERITIES.items() if key != 'info' or counts.info %}<li class="tile sev-{{ key }}"><span><i class="dot"></i>重要度 {{ name }}</span><b>{{ counts[key] }}</b></li>{% endfor %}
+{% if previous and scan.status != 'running' %}<li class="tile"><span>前回から</span><b class="small">新規 {{ new }} / 解消 {{ resolved|length }}</b></li>{% endif %}
+<li class="tile"><span>確認結果</span><b class="small">問題なし {{ results.ok }} / 指摘 {{ results.ng }}{% if results.error %} / 確認できず {{ results.error }}{% endif %}</b></li>
+</ul>
+
+<h2>指摘事項</h2>
+{% if findings and scan.status != 'running' %}<p class="muted">対応手順は、Debian / Ubuntu の標準的な構成を前提としています。<code>&lt;...&gt;</code> は自分の環境に合わせて置き換えてください。<a href="/scans/{{ scan.id }}/report.md">手順書をダウンロード(Markdown)</a></p>{% endif %}
+{% if findings|length > 1 %}<div class="filters" role="group" aria-label="重要度で絞り込み" hidden>
+<button class="secondary" data-filter="" aria-pressed="true">すべて {{ findings|length }}</button>
+{% for key, name in SEVERITIES.items() if counts[key] %}<button class="secondary" data-filter="{{ key }}" aria-pressed="false">{{ name }} {{ counts[key] }}</button>{% endfor %}
+<button class="secondary" id="toggle-all">すべて開く</button></div>{% endif %}
+<div id="findings">
+{% for f in findings %}{{ finding(f, changes.get((f.module, f.key))) }}
+{% else %}<p class="muted">{{ 'まだ指摘はありません。' if scan.status == 'running' else '指摘はありません。' }}</p>{% endfor %}
+</div>
+
+{% if previous and scan.status != 'running' %}
+<h2>前回から解消した項目</h2>
+<p class="muted"><a href="/scans/{{ previous.id }}">{{ previous.started_at|localtime }} の診断</a>と、両方で最後まで完了した項目だけを比べています。</p>
+{% for f in resolved %}{{ finding(f, '解消') }}{% else %}<p class="muted">ありません。</p>{% endfor %}
+{% endif %}
+
+{% if extras and scan.status != 'running' %}
+<h2>あわせて行うとよい対策</h2>
+<p class="muted">問題が見つかったわけではありませんが、公開しているポートに合わせて確認してください。</p>
+{% for title, g in extras %}<details class="finding"><summary><span class="ftitle">{{ title }}</span></summary>{{ show_guide(g) }}</details>{% endfor %}
+{% endif %}
+{% if ports %}
+<h2>公開ポート</h2>
+<div class="scroll"><table><thead><tr><th>ポート</th><th>サービス</th><th>ソフトウェア</th><th>考えられるリスク</th></tr></thead><tbody>
+{% for p in ports %}<tr><td><code>{{ p.port }}</code></td><td>{{ p.service or '不明' }}</td><td>{{ p.software or '—' }}{% if p.extra %}<br><span class="muted">{{ p.extra }}</span>{% endif %}</td>
+<td>{% if p.severity != 'info' %}<span class="badge sev-{{ p.severity }}"><i></i>{{ SEVERITIES[p.severity] }}</span> {% endif %}{{ p.risk }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% if software %}
+<h2>バージョンが判明したソフトウェア</h2>
+<div class="scroll"><table><thead><tr><th>名前</th><th>バージョン</th><th>検出元</th><th>CVE</th></tr></thead><tbody>
+{% for p in software %}<tr><td>{{ p.name }}</td><td><code>{{ p.version }}</code></td><td>{{ p.sources }}</td><td>{{ '候補あり(最大 CVSS %s)'|format(p.finding.cves[0].score) if p.finding and p.finding.cves else '指摘なし、または未照合' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+
+<h2>確認した項目</h2>
+{% for s in steps %}
+<details class="step"{% if s.note or s.status == 'running' %} open{% endif %}>
+<summary><b>{{ MODULES[s.module][0] if s.module in MODULES else s.module }}</b> <span class="tag s-{{ s.status }}">{{ STATUS[s.status] }}{% if s.status == 'running' %} <span id="step-text">{{ now.percent if now else 0 }}%</span>{% endif %}</span> <span class="muted">{{ s.checks|length }} 項目{% if s.duration %} / {{ s.duration }}{% endif %}</span></summary>
+{% if s.note %}<p class="notice error">{{ s.note }}</p>{% endif %}
+{% if s.status == 'running' %}
+<p id="idle" class="notice" hidden></p>
+<div id="errors" class="notice error" hidden><b>ツールのエラー・警告</b><ul></ul></div>
+<p class="muted">実行中の出力(最後の12行)</p>
+<pre id="log">{{ now.log if now else '' }}</pre>
+{% endif %}
+{% if s.checks %}<div class="scroll"><table><thead><tr><th>項目</th><th>結果</th><th>詳細</th></tr></thead><tbody>
+{% for c in s.checks %}<tr><td>{{ c.name }}</td><td class="r-{{ c.result }}">{{ {'ok': '✓ 問題なし', 'ng': '! 指摘あり', 'info': 'i 情報', 'warn': '! 警告', 'error': '? 確認できず'}[c.result] }}</td><td>{{ c.detail }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+{% for title, g in s.guides %}<h3>{{ title }}</h3>{{ show_guide(g) }}{% endfor %}
+{% if s.status != 'pending' %}<p><a href="/scans/{{ scan.id }}/raw/{{ s.module }}" target="_blank" rel="noopener">生ログを開く</a></p>{% endif %}
+</details>
+{% endfor %}
+{% if scan.status != 'running' %}
+<details class="danger"><summary>この診断結果を削除</summary>
+<p>この診断の結果と生ログを削除します。元に戻せません。</p>
+<form method="post" action="/scans/{{ scan.id }}/delete"><button>削除する</button></form></details>
+{% endif %}
+{% endblock %}

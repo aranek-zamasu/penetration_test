@@ -1,0 +1,16 @@
+# 診断結果・DB・秘密情報は公開しない
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-*
+*.sqlite*
+reports/
+*.log
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.vscode/
