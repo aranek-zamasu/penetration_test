@@ -29,13 +29,26 @@ sudo apt install -y docker.io docker-compose-v2 docker-buildx
 
 ## 起動と停止
 
+このリポジトリのフォルダで実行します(Windows では WSL のターミナルを使います)。
+
 ```bash
-sudo docker compose up -d --build   # 起動。http://localhost:8000 を開く
+sudo docker compose up -d --build   # 起動、更新の反映
 sudo docker compose logs -f         # ログ
 sudo docker compose down            # 停止(履歴は残る)
 ```
 
+起動したら、ブラウザで **http://localhost:8000** を開きます。
+
 ポートや NVD の API キーを変えるときは、`.env.example` を `.env` にコピーして編集します。
+
+### 画面が表示されないとき
+
+- **URL を確認する:** `https` ではなく `http` で、末尾に `:8000` が必要です。`https://127.0.0.1/` や `http://localhost/` では開けません。
+  `.env` で `PORT` を変えた場合は、その番号を使います。
+- **ブラウザが `https://` に変えてしまう場合:** `http://` から入力するか、シークレットウィンドウで開きます。
+- **PC を再起動した後に開けない場合:** WSL のターミナルを開き、少し待ってから開き直します。
+  WSL で systemd が有効なら、Docker とアプリも自動で起動します。
+- **それでも開けない場合:** `sudo docker compose ps` で状態を、`sudo docker compose logs --tail 50` でエラーを確認します。
 
 ## 使い方
 
