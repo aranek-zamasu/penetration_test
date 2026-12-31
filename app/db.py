@@ -10,7 +10,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS targets(
   id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, token TEXT NOT NULL,
   verified_at TEXT, created_at TEXT NOT NULL, nameserver TEXT NOT NULL DEFAULT '',
-  selectors TEXT NOT NULL DEFAULT '');
+  selectors TEXT NOT NULL DEFAULT '', agent_port TEXT NOT NULL DEFAULT '22',
+  agent_hostkey TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
   ip TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
@@ -59,6 +60,7 @@ def init():
         con.executescript(SCHEMA)
         # 以前の版で作った DB に列を追加する
         for table, column, default in (("targets", "nameserver", "''"), ("targets", "selectors", "''"),
+                                       ("targets", "agent_port", "'22'"), ("targets", "agent_hostkey", "''"),
                                        ("steps", "data", "'{}'")):
             if column not in [r["name"] for r in con.execute(f"PRAGMA table_info({table})")]:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT {default}")

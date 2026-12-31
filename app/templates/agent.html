@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ target.domain }} への適用{% endblock %}
+{% block body %}
+<p><a href="/targets/{{ target.id }}">{{ target.domain }}</a></p>
+<h1>サーバーへの適用</h1>
+{% if plan %}
+<section class="panel">
+<h2>変更内容の確認: {{ plan.title }}</h2>
+{% if plan.changed %}
+<p>まだ何も変更していません。内容を確認してから適用してください。</p>
+<pre class="diff">{% for line in plan.diff.split('\n') %}<span class="{{ 'add' if line.startswith('+') else 'del' if line.startswith('-') }}">{{ line }}
+</span>{% endfor %}</pre>
+{% for n in plan.notes %}<p class="caution"><b>注意</b> {{ n|code }}</p>{% endfor %}
+{% if plan.commands %}<p class="muted">適用時に実行するコマンド: {% for c in plan.commands %}<code>{{ c }}</code> {% endfor %}</p>{% endif %}
+<p>構文の確認や反映に失敗した場合は、設定ファイルを自動で元に戻します。</p>
+<form method="post" action="/targets/{{ target.id }}/agent/apply" class="inline">
+<input type="hidden" name="recipe" value="{{ recipe }}"><input type="hidden" name="params" value="{{ params }}"><input type="hidden" name="digest" value="{{ plan.hash }}">
+<button>この内容で適用</button> <a href="/targets/{{ target.id }}/agent">やめる</a></form>
+<p class="muted">パッケージの導入や更新を含む場合は、数分かかることがあります。</p>
+{% else %}<p>すでに設定済みのため、変更はありません。</p>{% for n in plan.notes %}<p class="caution"><b>注意</b> {{ n|code }}</p>{% endfor %}{% endif %}
+</section>
+{% endif %}
+{% if result %}
+<section class="panel">
+<h2>結果: {{ APPLY_STATUS.get(result.status, result.status) }}</h2>
+{% if result.status == 'applied' %}<p class="notice good">適用しました。サイトやメールが正常に使えることを確認してから、もう一度診断してください。</p>
+{% elif result.status == 'rolled-back' %}<p class="notice good">元の設定に戻しました。</p>
+{% elif result.status == 'reverted' %}<p class="notice error">適用に失敗したため、元の設定に戻しました。理由は下の記録を確認してください。</p>
+{% else %}<p class="notice error">正常に終わりませんでした。サーバーの状態を確認してください。</p>{% endif %}
+<pre>{{ result.log }}</pre>
+</section>
+{% endif %}
+{% if target.agent_hostkey %}
+<section class="panel">
+<h2>接続</h2>
+<p>接続先を登録済みです({{ target.agent_port }}番、<code>{{ target.agent_hostkey|fingerprint }}</code>)。設定の適用は、診断結果の各指摘にある「変更内容を確認」から行います。</p>
+<form method="post" action="/targets/{{ target.id }}/agent/info"><button class="{{ 'secondary' if plan }}">接続を確認して履歴を表示</button></form>
+{% if info %}
+<p class="notice good">接続できました({{ info.system }}、エージェント {{ info.version }})</p>
+{% if info.history %}<div class="scroll"><table><thead><tr><th>日時</th><th>内容</th><th>状態</th><th></th></tr></thead><tbody>
+{% for h in info.history %}<tr><td>{{ h.time|unixtime }}</td><td>{{ h.title }}</td><td>{{ APPLY_STATUS.get(h.status, h.status) }}</td>
+<td>{% if h.reversible and h.status in ('applied', 'applying') %}<form method="post" action="/targets/{{ target.id }}/agent/rollback"><input type="hidden" name="entry" value="{{ h.id }}"><button class="secondary">元に戻す</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">まだ適用していません。</p>{% endif %}
+{% endif %}
+<details class="danger"><summary>接続の設定を消す</summary><p>この画面からの接続設定だけを消します。サーバーのエージェントは残ります。</p>
+<form method="post" action="/targets/{{ target.id }}/agent/forget"><button>設定を消す</button></form></details>
+</section>
+{% endif %}
+<section class="panel guide">
+<h2>初回の設定</h2>
+<p>サーバーに、決められた設定だけを適用する小さなプログラム(エージェント)を置きます。常駐せず、ポートも開きません。専用の鍵ではエージェントの起動だけができ、シェルは使えません。</p>
+<ol>
+<li><b>設置用のファイルを取得し、中身を確認する</b> <span class="where">手元の PC</span>
+<p><a href="/agent/install.sh">install-selfscan-agent.sh をダウンロード</a>(エージェントの全文と、この画面専用の公開鍵が入っています)</p></li>
+<li><b>サーバーに送って実行する</b> <span class="where">手元の PC</span>
+<div class="snippet"><pre>scp install-selfscan-agent.sh &lt;ユーザー名&gt;@{{ target.domain }}:
+ssh -t &lt;ユーザー名&gt;@{{ target.domain }} 'sudo sh install-selfscan-agent.sh'</pre></div>
+<p>最後に表示される <code>SHA256:...</code> の指紋を控えます。</p></li>
+<li><b>接続先を登録する</b> <span class="where">この画面</span>
+{% if candidate %}
+<p>サーバーから次の指紋が返りました。<b>控えた指紋と完全に同じ場合だけ</b>登録してください。違う場合は、別のサーバーにつながっているおそれがあります。</p>
+<p><code>{{ candidate|fingerprint }}</code></p>
+<form method="post" action="/targets/{{ target.id }}/agent/hostkey"><input type="hidden" name="port" value="{{ port }}"><input type="hidden" name="hostkey" value="{{ candidate }}"><button>指紋が一致したので登録する</button></form>
+{% else %}
+<form method="post" action="/targets/{{ target.id }}/agent/hostkey" class="inline"><label for="port">SSH のポート</label>
+<input id="port" name="port" value="{{ target.agent_port }}" inputmode="numeric"><button class="secondary">指紋を取得</button></form>
+{% endif %}</li>
+</ol>
+<p class="muted">エージェントを削除するときは、サーバーで <code>sudo sh install-selfscan-agent.sh --uninstall</code> を実行します。公開鍵: <code>{{ public_key }}</code></p>
+</section>
+{% endblock %}

@@ -80,3 +80,4 @@ dd code, .danger code { background: var(--bg); border: 1px solid var(--line); bo
 .guide code { background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 0 .3rem; font-size: .9em; }
 .caution { border: 1px solid var(--medium); border-radius: 4px; padding: .5rem .8rem; } .caution b { color: var(--medium); margin-right: .4rem; }
 .snippet { display: flex; gap: .5rem; align-items: flex-start; } .snippet pre { flex: 1; min-width: 0; } .copy { font-size: .8rem; padding: .2rem .6rem; margin-top: .25rem; white-space: nowrap; }
+.apply { margin: .75rem 0; } .diff { max-height: 30rem; } .diff .add { color: var(--good); } .diff .del { color: var(--high); }

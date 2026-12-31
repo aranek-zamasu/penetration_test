@@ -3,7 +3,7 @@ FROM python:3.14-slim-trixie AS base
 # testssl.sh / nmap / nikto の実行に必要なパッケージ
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates git nmap testssl.sh procps tzdata \
+      ca-certificates git nmap testssl.sh procps tzdata openssh-client \
       perl libjson-perl libnet-ssleay-perl libio-socket-ssl-perl libxml-writer-perl \
  && rm -rf /var/lib/apt/lists/*
 
@@ -20,6 +20,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY agent ./agent
 
 FROM base AS test
 COPY requirements-dev.txt .

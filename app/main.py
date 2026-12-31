@@ -1,6 +1,7 @@
 """画面とルーティング。"""
 import json
 import re
+import subprocess
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -14,13 +15,15 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import db, guides, ownership, runner
+from . import db, guides, ownership, remote, runner
 from .models import SEVERITIES, SEVERITY_ORDER, diff_findings
 from .scanners import dns_mail
 
 BASE = Path(__file__).parent
 STATUS = {"running": "実行中", "done": "完了", "partial": "一部未完了", "failed": "失敗",
           "cancelled": "中止", "pending": "待機中"}
+APPLY_STATUS = {"applying": "処理中か中断", "applied": "適用済み", "reverted": "失敗したため元に戻しました", "failed": "失敗",
+                "rolled-back": "取り消し済み", "revert-failed": "元に戻せませんでした(要確認)"}
 
 
 @asynccontextmanager
@@ -56,7 +59,9 @@ templates.env.filters["localtime"] = lambda t: (
     datetime.fromisoformat(t).astimezone().strftime("%Y-%m-%d %H:%M") if t else "—")
 # 対策文などの `...` をコード表示にする(先にエスケープする)
 templates.env.filters["code"] = lambda t: Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", str(escape(t))))
-templates.env.globals.update(STATUS=STATUS, SEVERITIES=SEVERITIES, MODULES=runner.MODULES, progress=runner.progress)
+templates.env.filters["unixtime"] = lambda t: datetime.fromtimestamp(int(t)).strftime("%Y-%m-%d %H:%M")
+templates.env.filters["fingerprint"] = remote.fingerprint
+templates.env.globals.update(STATUS=STATUS, APPLY_STATUS=APPLY_STATUS, SEVERITIES=SEVERITIES, MODULES=runner.MODULES, progress=runner.progress)
 
 
 def page(request, name, status_code=200, **context):
@@ -68,7 +73,7 @@ def get_target(target_id):
 
 
 def get_scan(scan_id):
-    return db.row("SELECT s.*, t.domain FROM scans s JOIN targets t ON t.id=s.target_id WHERE s.id=?",
+    return db.row("SELECT s.*, t.domain, t.agent_hostkey FROM scans s JOIN targets t ON t.id=s.target_id WHERE s.id=?",
                   scan_id) or not_found()
 
 
@@ -296,13 +301,15 @@ def show_scan(request: Request, scan_id: int):
     env = scan_env(scan, steps, findings)
     for f in findings:
         f["guide"] = guides.for_finding(env, f)
+        f["recipe"] = remote.recipe_for(env, f, findings)
     for s in steps:
         s["guides"] = guides.for_step(env, s)
     results = [c["result"] for s in steps for c in s["checks"]]
     counts = {s: sum(f["severity"] == s for f in findings) for s in SEVERITIES}
     return page(request, "scan.html", scan=scan, steps=steps, findings=findings, counts=counts,
                 previous=previous, changes=changes, resolved=resolved, ports=ports, software=software,
-                extras=guides.extras(env, ports),
+                extras=guides.extras(env, ports), fail2ban=remote.fail2ban_for(ports),
+                connected=bool(scan["agent_hostkey"]),
                 results={r: results.count(r) for r in ("ok", "ng", "error")},
                 new=list(changes.values()).count("新規"), elapsed=duration(scan["started_at"], scan["finished_at"]),
                 state=scan_state(scan, steps))
@@ -345,3 +352,98 @@ def raw_log(scan_id: int, module: str):
     step = db.row("SELECT raw FROM steps WHERE scan_id=? AND module=?", scan_id, module) or not_found()
     live = runner.live_log(scan_id, module)
     return PlainTextResponse(live or step["raw"] or "(ログはありません)")
+
+
+# ---- サーバーへの適用 ----
+
+def agent_page(request, target, error="", status_code=200, **context):
+    try:
+        key = remote.public_key()
+    except (OSError, subprocess.SubprocessError) as e:
+        key, error = "", error or f"専用の鍵を作れませんでした({type(e).__name__})"
+    return page(request, "agent.html", status_code, target=target, public_key=key, error=error, **context)
+
+
+def agent_call(target, request, timeout=60):
+    if runner.is_running():
+        raise remote.RemoteError("診断の実行中は操作できません。終わってからやり直してください")
+    try:
+        return remote.call(target, request, timeout)
+    except (dns.exception.DNSException, OSError, subprocess.SubprocessError) as e:
+        raise remote.RemoteError(f"接続に失敗しました({type(e).__name__})") from None
+
+
+@app.get("/agent/install.sh")
+def agent_script():
+    return PlainTextResponse(remote.install_script(), headers={
+        "Content-Disposition": 'attachment; filename="install-selfscan-agent.sh"'})
+
+
+@app.get("/targets/{target_id}/agent")
+def show_agent(request: Request, target_id: int):
+    return agent_page(request, get_target(target_id))
+
+
+@app.post("/targets/{target_id}/agent/hostkey")
+def agent_hostkey(request: Request, target_id: int, port: int = Form(22), hostkey: str = Form("")):
+    target = get_target(target_id)
+    if not 1 <= port <= 65535:
+        return agent_page(request, target, "ポート番号が正しくありません", 400)
+    if not hostkey:
+        try:
+            return agent_page(request, target, candidate=remote.scan_hostkey(target, port), port=port)
+        except (remote.RemoteError, dns.exception.DNSException, OSError) as e:
+            return agent_page(request, target, str(e), 502)
+    if not remote.HOSTKEY.fullmatch(hostkey):
+        return agent_page(request, target, "ホスト鍵の形式が正しくありません", 400)
+    db.execute("UPDATE targets SET agent_port=?, agent_hostkey=? WHERE id=?", str(port), hostkey, target_id)
+    return agent_info(request, target_id)
+
+
+@app.post("/targets/{target_id}/agent/forget")
+def agent_forget(target_id: int):
+    get_target(target_id)
+    db.execute("UPDATE targets SET agent_hostkey='' WHERE id=?", target_id)
+    return RedirectResponse(f"/targets/{target_id}/agent", 303)
+
+
+@app.post("/targets/{target_id}/agent/info")
+def agent_info(request: Request, target_id: int):
+    target = get_target(target_id)
+    try:
+        return agent_page(request, target, info=agent_call(target, {"action": "info"}))
+    except remote.RemoteError as e:
+        return agent_page(request, target, str(e), 502)
+
+
+@app.post("/targets/{target_id}/agent/plan")
+def agent_plan(request: Request, target_id: int, recipe: str = Form(""), params: str = Form("{}")):
+    target = get_target(target_id)
+    try:
+        plan = agent_call(target, {"action": "plan", "recipe": recipe, "params": json.loads(params)}, 360)
+    except ValueError:
+        return agent_page(request, target, "設定の指定が正しくありません", 400)
+    except remote.RemoteError as e:
+        return agent_page(request, target, str(e), 502)
+    return agent_page(request, target, plan=plan, recipe=recipe, params=params)
+
+
+@app.post("/targets/{target_id}/agent/apply")
+def agent_apply(request: Request, target_id: int, recipe: str = Form(""), params: str = Form("{}"), digest: str = Form("")):
+    target = get_target(target_id)
+    try:
+        result = agent_call(target, {"action": "apply", "recipe": recipe, "params": json.loads(params), "hash": digest}, 1500)
+    except ValueError:
+        return agent_page(request, target, "設定の指定が正しくありません", 400)
+    except remote.RemoteError as e:
+        return agent_page(request, target, str(e), 502)
+    return agent_page(request, target, result=result)
+
+
+@app.post("/targets/{target_id}/agent/rollback")
+def agent_rollback(request: Request, target_id: int, entry: str = Form("")):
+    target = get_target(target_id)
+    try:
+        return agent_page(request, target, result=agent_call(target, {"action": "rollback", "id": entry}, 300))
+    except remote.RemoteError as e:
+        return agent_page(request, target, str(e), 502)

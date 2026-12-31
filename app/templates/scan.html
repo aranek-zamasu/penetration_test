@@ -9,6 +9,11 @@
 {% if g.verify %}<p><b>確認方法</b></p><div class="snippet"><pre>{{ g.verify }}</pre></div><p>期待する結果: {{ g.expect|code }}</p>{% endif %}
 </div>
 {% endmacro %}
+{% macro apply_button(r) %}
+{% if connected %}<form method="post" action="/targets/{{ scan.target_id }}/agent/plan" class="apply"><input type="hidden" name="recipe" value="{{ r[0] }}"><input type="hidden" name="params" value="{{ r[1]|tojson|forceescape }}">
+<button>変更内容を確認</button> <span class="muted">サーバーに接続し、差分だけを表示します。この時点では変更しません。</span></form>
+{% else %}<p class="muted">この項目は自動で適用できます。<a href="/targets/{{ scan.target_id }}/agent">サーバーとの接続を設定する</a></p>{% endif %}
+{% endmacro %}
 {% macro finding(f, change) %}
 <details class="finding sev-{{ f.severity }}" data-severity="{{ f.severity }}"{% if f.severity == 'high' and change != '解消' %} open{% endif %}>
 <summary><i class="dot"></i><span class="sev">{{ SEVERITIES[f.severity] }}</span> <span class="ftitle">{{ f.title }}</span>{% if change %} <span class="tag c-{{ {'新規': 'new', '解消': 'resolved'}.get(change, 'same') }}">{{ change }}</span>{% endif %} <span class="muted">{{ MODULES[f.module][0] if f.module in MODULES else f.module }}</span></summary>
@@ -18,6 +23,7 @@
 {% if f.remediation %}<dt>対策</dt><dd>{{ f.remediation|code }}</dd>{% endif %}
 {% if f.cves %}<dt>関連する CVE</dt><dd><ul class="cves">{% for c in f.cves %}<li><a href="https://nvd.nist.gov/vuln/detail/{{ c.id }}" target="_blank" rel="noopener noreferrer">{{ c.id }}</a>{% if c.score %} CVSS {{ c.score }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
 </dl>
+{% if f.recipe and scan.status != 'running' %}{{ apply_button(f.recipe) }}{% endif %}
 {% if f.guide %}<h3>対応手順</h3>{{ show_guide(f.guide) }}{% endif %}
 </details>
 {% endmacro %}
@@ -61,7 +67,7 @@
 {% if extras and scan.status != 'running' %}
 <h2>あわせて行うとよい対策</h2>
 <p class="muted">問題が見つかったわけではありませんが、公開しているポートに合わせて確認してください。</p>
-{% for title, g in extras %}<details class="finding"><summary><span class="ftitle">{{ title }}</span></summary>{{ show_guide(g) }}</details>{% endfor %}
+{% for title, g in extras %}<details class="finding"><summary><span class="ftitle">{{ title }}</span></summary>{% if fail2ban and 'fail2ban' in title %}{{ apply_button(fail2ban) }}{% endif %}{{ show_guide(g) }}</details>{% endfor %}
 {% endif %}
 {% if ports %}
 <h2>公開ポート</h2>

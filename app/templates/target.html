@@ -61,6 +61,7 @@
 {% endif %}
 </section>
 {% endif %}
+<p><a href="/targets/{{ target.id }}/agent">サーバーへの適用</a> <span class="muted">{{ '接続先を登録済み' if target.agent_hostkey else '未設定。指摘への対応を、この画面から適用できるようになります' }}</span></p>
 <h2>履歴</h2>
 {% if trend %}{{ trend_chart(trend) }}{% endif %}
 {{ scan_table(scans, false) }}
